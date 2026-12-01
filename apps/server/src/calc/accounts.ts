@@ -42,7 +42,7 @@ function mapAccount(a: InputAccount, fallbackType: string, eurRates: Map<string,
   const attrs = a.attributes;
   const currency = attrs.currency_code ?? 'EUR';
   const balance = Number.parseFloat(attrs.current_balance ?? '0');
-  const rate = eurRates.get(currency) ?? 1;
+  const rate = currency.toUpperCase() === 'EUR' ? 1 : (eurRates.get(currency.toUpperCase()) ?? eurRates.get(currency) ?? 1);
   return {
     id: a.id,
     name: attrs.name,

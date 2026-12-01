@@ -3,8 +3,8 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { HealthReport, KnownAccount, Settings, SyncJob, SyncKind, SyncStatus } from '@wmm/shared';
 import { type DB, kvGet, kvSet } from '../db';
 import { calculate, parseStartDate } from '../calc';
-import { defaultKind } from '../calc/accounts';
-import { localDateKey, normalizeTransactions } from '../calc/util';
+import { buildIgnoredSet, defaultKind } from '../calc/accounts';
+import { localDateKey, normalizeTransactions, transactionCurrencies } from '../calc/util';
 import type { SettingsStore } from '../settings/store';
 import { FireflyClient, type FireflyAccount, type FireflyTransactionGroup } from '../sources/firefly';
 import { UpstreamError } from '../sources/http';
@@ -240,9 +240,11 @@ export class SyncService {
   }
 
   private async rates(data: FetchedData, settings: Settings) {
+    const ignored = buildIgnoredSet(settings.accounts.rules, [...data.assets, ...data.liabilities]);
     const currencies = [
       ...[...data.assets, ...data.liabilities].map((a) => a.attributes?.currency_code),
       ...data.external.map((h) => h.currency),
+      ...transactionCurrencies(data.transactions, ignored),
     ].filter((c): c is string => !!c);
     const lastKnown = kvGet<Record<string, number>>(this.db, KV_FX) ?? {};
     const fx = await resolveEurRates(currencies, settings.fx, lastKnown);
@@ -292,7 +294,7 @@ export class SyncService {
       runHealthChecks({
         settings,
         journals: journals.filter((j) => j.date >= parseStartDate(settings.general.startDate)),
-        allJournalsIncludingFuture: normalizeTransactions(data.transactions),
+        allJournalsIncludingFuture: normalizeTransactions(data.transactions, fx.rates),
         liabilities: data.liabilities,
         knownAccounts: known,
         now,
@@ -355,7 +357,7 @@ export class SyncService {
   private knownFromFirefly(a: FireflyAccount, type: 'asset' | 'liability', rates: Map<string, number>): KnownAccount {
     const currency = a.attributes.currency_code ?? 'EUR';
     const balance = Number.parseFloat(a.attributes.current_balance ?? '0');
-    const rate = currency === 'EUR' ? 1 : (rates.get(currency) ?? 1);
+    const rate = currency.toUpperCase() === 'EUR' ? 1 : (rates.get(currency.toUpperCase()) ?? rates.get(currency) ?? 1);
     return {
       name: a.attributes.name,
       source: 'firefly',

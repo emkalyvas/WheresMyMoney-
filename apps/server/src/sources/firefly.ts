@@ -6,6 +6,8 @@ export interface FireflyJournal {
   type: 'withdrawal' | 'deposit' | 'transfer' | string;
   amount: string;
   currency_code?: string;
+  foreign_amount?: string | null;
+  foreign_currency_code?: string | null;
   category_name?: string | null;
   tags?: string[] | null;
   description?: string | null;

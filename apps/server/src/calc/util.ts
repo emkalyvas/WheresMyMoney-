@@ -1,9 +1,10 @@
-import type { FireflyTransactionGroup } from '../sources/firefly';
+import type { FireflyJournal, FireflyTransactionGroup } from '../sources/firefly';
 
 export interface Journal {
   groupId: string;
   date: Date;
   type: string;
+  /** Transaction amount converted to EUR. */
   amount: number;
   currency: string | undefined;
   category: string;
@@ -15,8 +16,55 @@ export interface Journal {
 
 export const UNCATEGORIZED = 'Uncategorized';
 
-/** Flattens Firefly transaction groups (with splits) into individual journals. */
-export function normalizeTransactions(groups: FireflyTransactionGroup[]): Journal[] {
+/**
+ * Converts a Firefly journal split to EUR:
+ *  - EUR splits already carry the exact EUR amount (even when paid in a foreign currency).
+ *  - Non-EUR splits that carry a EUR `foreign_amount` use that exact historical EUR figure.
+ *  - Otherwise the native amount is converted via `eurRates` (falling back to 1 when unavailable).
+ */
+export function journalAmountEur(j: FireflyJournal, eurRates?: Map<string, number>): number {
+  const raw = Number.parseFloat(j.amount ?? '0');
+  if (!Number.isFinite(raw) || raw === 0) return 0;
+
+  const currency = (j.currency_code || 'EUR').toUpperCase();
+  if (currency === 'EUR') return raw;
+
+  if (j.foreign_currency_code?.toUpperCase() === 'EUR' && j.foreign_amount != null) {
+    const foreign = Number.parseFloat(j.foreign_amount);
+    if (Number.isFinite(foreign) && foreign !== 0) {
+      return raw < 0 ? -Math.abs(foreign) : Math.abs(foreign);
+    }
+  }
+
+  const rate = eurRates?.get(currency) ?? eurRates?.get(j.currency_code ?? '');
+  return rate !== undefined && rate > 0 ? raw * rate : raw;
+}
+
+/**
+ * Non-EUR currencies on non-ignored, non-transfer transactions that do not
+ * already carry a EUR `foreign_amount` (and therefore need an FX rate).
+ */
+export function transactionCurrencies(groups: FireflyTransactionGroup[], ignored: Set<string>): string[] {
+  const isIgnored = (name: string | null | undefined) => !!name && ignored.has(name.toLowerCase());
+  const out: string[] = [];
+  for (const g of groups) {
+    for (const j of g.attributes?.transactions ?? []) {
+      if (j.type === 'transfer') continue;
+      if (isIgnored(j.source_name) || isIgnored(j.destination_name)) continue;
+      const currency = j.currency_code?.toUpperCase();
+      if (!currency || currency === 'EUR') continue;
+      if (j.foreign_currency_code?.toUpperCase() === 'EUR' && j.foreign_amount != null) {
+        const foreign = Number.parseFloat(j.foreign_amount);
+        if (Number.isFinite(foreign) && foreign !== 0) continue;
+      }
+      out.push(currency);
+    }
+  }
+  return out;
+}
+
+/** Flattens Firefly transaction groups (with splits) into individual journals, converting amounts to EUR. */
+export function normalizeTransactions(groups: FireflyTransactionGroup[], eurRates?: Map<string, number>): Journal[] {
   const journals: Journal[] = [];
   for (const g of groups) {
     for (const j of g.attributes?.transactions ?? []) {
@@ -24,7 +72,7 @@ export function normalizeTransactions(groups: FireflyTransactionGroup[]): Journa
         groupId: g.id,
         date: new Date(j.date),
         type: j.type,
-        amount: Number.parseFloat(j.amount ?? '0'),
+        amount: journalAmountEur(j, eurRates),
         currency: j.currency_code,
         category: j.category_name || UNCATEGORIZED,
         tags: j.tags ?? [],

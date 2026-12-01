@@ -54,7 +54,7 @@ export function calculate(input: CalcInput): CalcOutput {
   const isIgnored = (name: string | null | undefined) => !!name && ignored.has(name.toLowerCase());
 
   // Bound by "now" so backfilled snapshots only see the past; drop ignored accounts.
-  const allJournals = normalizeTransactions(input.transactions).filter(
+  const allJournals = normalizeTransactions(input.transactions, eurRates).filter(
     (j) => j.date <= now && !isIgnored(j.sourceName) && !isIgnored(j.destinationName),
   );
   const journals = allJournals.filter((j) => j.date >= startDate && j.type !== 'transfer');
