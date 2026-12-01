@@ -4,13 +4,15 @@ import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Download, Mail } from 'lucide-react';
 import { toast } from 'sonner';
+import { REPORT_PAGES, type ReportPage } from '@wmm/shared';
 import { PageHeader } from '@/components/layout/AppShell';
+import { ReportPagePicker } from '@/components/ReportPagePicker';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Badge, Skeleton } from '@/components/ui/misc';
 import { api, download } from '@/lib/api';
 import { useFormat } from '@/lib/format';
-import { keys, useReports, useSettings } from '@/lib/queries';
+import { keys, useReports, useSettings, useStats } from '@/lib/queries';
 
 export default function Reports() {
   const { t } = useTranslation();
@@ -18,20 +20,27 @@ export default function Reports() {
   const qc = useQueryClient();
   const reports = useReports();
   const settings = useSettings();
+  const stats = useStats();
   const [downloading, setDownloading] = useState(false);
+  const [customPages, setCustomPages] = useState<ReportPage[] | null>(null);
+
   const r = settings.data?.settings.reports;
+  const taxEnabled = stats.data?.data?.tax.enabled ?? (settings.data?.settings.tax.module !== 'none');
+  const pages = customPages ?? r?.pages ?? [...REPORT_PAGES];
 
   const send = useMutation({
-    mutationFn: () => api.post('/api/reports/send'),
+    mutationFn: () => api.post('/api/reports/send', { pages }),
     onSuccess: () => toast.success(t('reports.sent')),
     onError: (e) => toast.error(e.message),
     onSettled: () => void qc.invalidateQueries({ queryKey: keys.reports }),
   });
 
   const onDownload = async () => {
+    if (pages.length === 0) return;
     setDownloading(true);
     try {
-      await download('/api/reports/pdf', 'WheresMyMoney_Report.pdf');
+      const qs = `?pages=${encodeURIComponent(pages.join(','))}`;
+      await download(`/api/reports/pdf${qs}`, 'WheresMyMoney_Report.pdf');
       void qc.invalidateQueries({ queryKey: keys.reports });
     } catch (e) {
       toast.error((e as Error).message);
@@ -44,10 +53,17 @@ export default function Reports() {
     <>
       <PageHeader title={t('reports.title')} />
       <div className="grid gap-4 lg:grid-cols-2">
+        <Card className="lg:col-span-2">
+          <CardHeader title={t('reports.pagesTitle')} description={t('reports.pagesHint')} />
+          <CardContent className="pt-2">
+            <ReportPagePicker value={pages} onChange={setCustomPages} taxEnabled={taxEnabled} />
+          </CardContent>
+        </Card>
+
         <Card>
           <CardHeader title={t('reports.pdf')} description={t('reports.pdfBody')} />
           <CardContent>
-            <Button onClick={onDownload} disabled={downloading}>
+            <Button onClick={onDownload} disabled={downloading || pages.length === 0}>
               <Download /> {downloading ? t('reports.generating') : t('reports.download')}
             </Button>
             {r?.redactAccountNames && <p className="mt-3 text-xs text-muted-foreground">{t('reports.redactNote')}</p>}
@@ -82,7 +98,7 @@ export default function Reports() {
                   )}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button onClick={() => send.mutate()} disabled={send.isPending}>
+                  <Button onClick={() => send.mutate()} disabled={send.isPending || pages.length === 0}>
                     <Mail /> {send.isPending ? t('reports.sending') : t('reports.sendNow')}
                   </Button>
                   <Button asChild variant="ghost">

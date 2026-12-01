@@ -238,11 +238,26 @@ describe('v1 compatibility and security (imported .env)', () => {
     expect(String(res.headers['content-security-policy'])).toContain("default-src 'self'");
   });
 
-  it('generates a PDF report', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/report/pdf', headers: { authorization: `Bearer ${token}` } });
-    expect(res.statusCode).toBe(200);
-    expect(res.headers['content-type']).toBe('application/pdf');
-    expect(res.rawPayload.subarray(0, 5).toString()).toBe('%PDF-');
+  it('generates a PDF report with all or selected pages', async () => {
+    const auth = { authorization: `Bearer ${token}` };
+    const countPages = (buf: Buffer) => buf.toString('latin1').match(/\/Type\s*\/Page\b/g)?.length ?? 0;
+
+    const full = await app.inject({ method: 'GET', url: '/api/report/pdf', headers: auth });
+    expect(full.statusCode).toBe(200);
+    expect(full.headers['content-type']).toBe('application/pdf');
+    expect(full.rawPayload.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(countPages(full.rawPayload)).toBe(6);
+
+    const one = await app.inject({ method: 'GET', url: '/api/reports/pdf?pages=tax', headers: auth });
+    expect(one.statusCode).toBe(200);
+    expect(countPages(one.rawPayload)).toBe(1);
+
+    const subset = await app.inject({ method: 'GET', url: '/api/reports/pdf?pages=overview,statistics,planning', headers: auth });
+    expect(subset.statusCode).toBe(200);
+    expect(countPages(subset.rawPayload)).toBe(3);
+
+    const invalid = await app.inject({ method: 'GET', url: '/api/reports/pdf?pages=unknown', headers: auth });
+    expect(invalid.statusCode).toBe(400);
   });
 
   it('produces data-health checks after a sync', async () => {

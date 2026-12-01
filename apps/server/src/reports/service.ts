@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
 import nodemailer from 'nodemailer';
-import type { ReportRun, ReportsOverview, StatisticsPayload } from '@wmm/shared';
+import type { ReportPage, ReportRun, ReportsOverview, StatisticsPayload } from '@wmm/shared';
 import { type DB, kvGet, kvSet } from '../db';
 import type { SettingsStore } from '../settings/store';
 import type { SnapshotStore } from '../sync/snapshots';
@@ -27,7 +27,7 @@ export class ReportService {
     return !!r.smtp.host && r.recipients.length > 0;
   }
 
-  async generatePdf(data?: StatisticsPayload): Promise<{ pdf: Buffer; filename: string }> {
+  async generatePdf(data?: StatisticsPayload, pages?: ReportPage[]): Promise<{ pdf: Buffer; filename: string }> {
     const payload = data ?? this.snapshots.getCurrent();
     if (!payload) throw new Error('NO_DATA');
     const s = this.settings.get();
@@ -35,6 +35,7 @@ export class ReportService {
       locale: s.general.locale,
       language: s.appearance.language,
       redactAccountNames: s.reports.redactAccountNames,
+      pages: pages?.length ? pages : s.reports.pages,
     });
     const d = new Date(payload.meta.lastUpdated);
     const filename = `WheresMyMoney_Report_${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}.pdf`;
@@ -77,13 +78,13 @@ export class ReportService {
   }
 
   /** Generates the report from fresh data and e-mails it to the configured recipients. */
-  async sendReport(trigger: 'manual' | 'schedule'): Promise<void> {
+  async sendReport(trigger: 'manual' | 'schedule', pages?: ReportPage[]): Promise<void> {
     const s = this.settings.get();
     const t = strings(s.appearance.language);
     const id = this.startRun(trigger, s.reports.recipients.length);
     try {
       if (this.sync.isConfigured()) await this.sync.start('refresh').done;
-      const { pdf, filename } = await this.generatePdf();
+      const { pdf, filename } = await this.generatePdf(undefined, pages);
       const month = new Date().toLocaleDateString(s.general.locale, { month: 'long', year: 'numeric' });
       await this.transport().sendMail({
         from: this.from(),

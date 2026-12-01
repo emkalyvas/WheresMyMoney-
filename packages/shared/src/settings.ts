@@ -130,12 +130,17 @@ export const planningSettingsSchema = z.object({
   horizonYears: z.number().int().min(1).max(80).default(30),
 });
 
+export const REPORT_PAGES = ['overview', 'cashflow', 'networth', 'statistics', 'tax', 'planning'] as const;
+export const reportPageSchema = z.enum(REPORT_PAGES);
+export type ReportPage = z.infer<typeof reportPageSchema>;
+
 export const reportsSettingsSchema = z.object({
   scheduleEnabled: z.boolean().default(false),
   dayOfMonth: z.number().int().min(1).max(28).default(1),
   time: hhmm.default('08:00'),
   recipients: z.array(z.email()).max(20).default([]),
   redactAccountNames: z.boolean().default(false),
+  pages: z.array(reportPageSchema).min(1).max(REPORT_PAGES.length).default([...REPORT_PAGES]),
   smtp: z
     .object({
       host: z.string().trim().default(''),

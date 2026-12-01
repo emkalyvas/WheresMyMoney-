@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Controller } from 'react-hook-form';
-import type { ConnectionTestResult } from '@wmm/shared';
+import { type ConnectionTestResult, REPORT_PAGES } from '@wmm/shared';
+import { ReportPagePicker } from '@/components/ReportPagePicker';
 import { Button } from '@/components/ui/button';
 import { Field, Input, SwitchRow } from '@/components/ui/controls';
 import { Skeleton } from '@/components/ui/misc';
 import { api } from '@/lib/api';
+import { useSettings } from '@/lib/queries';
 import { ChipsInput, SaveBar, SecretField, SettingsCard, TestResult, useSectionForm } from './common';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -13,6 +15,8 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export default function ReportsSettings() {
   const { t } = useTranslation();
   const { form, submit, saving, ready, secrets } = useSectionForm('reports');
+  const allSettings = useSettings();
+  const taxEnabled = allSettings.data?.settings.tax.module !== 'none';
   const [pass, setPass] = useState<string | undefined>(undefined);
   const [test, setTest] = useState<ConnectionTestResult>();
   const [testing, setTesting] = useState(false);
@@ -74,6 +78,20 @@ export default function ReportsSettings() {
           name="redactAccountNames"
           render={({ field }) => (
             <SwitchRow label={t('settings.reports.redact')} hint={t('settings.reports.redactHint')} checked={!!field.value} onCheckedChange={field.onChange} />
+          )}
+        />
+      </SettingsCard>
+
+      <SettingsCard title={t('settings.reports.pagesTitle')} description={t('settings.reports.pagesHint')}>
+        <Controller
+          control={control}
+          name="pages"
+          render={({ field }) => (
+            <ReportPagePicker
+              value={field.value ?? [...REPORT_PAGES]}
+              onChange={field.onChange}
+              taxEnabled={taxEnabled}
+            />
           )}
         />
       </SettingsCard>
