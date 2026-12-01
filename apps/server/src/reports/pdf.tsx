@@ -110,8 +110,14 @@ function ReportDocument({ data, opts }: { data: StatisticsPayload; opts: ReportO
   const eur2 = new Intl.NumberFormat(opts.locale, { style: 'currency', currency: 'EUR', maximumFractionDigits: 2 });
   const pct = (v: number | null | undefined) => (v == null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`);
   const date = (d: Date) => d.toLocaleDateString(opts.locale, { year: 'numeric', month: 'long', day: 'numeric' });
+  const dateIso = (iso: string) => {
+    const [y, m, d] = iso.split('-').map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString(opts.locale, { year: 'numeric', month: 'short', day: 'numeric' });
+  };
   const asOf = new Date(data.meta.lastUpdated);
-  const monthTitle = asOf.toLocaleDateString(opts.locale, { year: 'numeric', month: 'long' });
+  const monthTitle = data.meta.range
+    ? `${dateIso(data.meta.range.from)} – ${dateIso(data.meta.range.to)}`
+    : asOf.toLocaleDateString(opts.locale, { year: 'numeric', month: 'long' });
   const nameOf = (a: AccountStat, i: number) => (opts.redactAccountNames ? fmt(t.redactedAccount, { n: i + 1 }) : a.name);
 
   const ctx: Ctx = { data, opts, t, eur, eur2, pct, date, monthTitle, nameOf };
@@ -152,7 +158,11 @@ function PageHeader({ ctx, sectionTitle, isFirst }: { ctx: Ctx; sectionTitle: st
       </View>
       <View>
         <Text style={s.meta}>{fmt(t.generatedOn, { date: date(opts.generatedAt ?? new Date()) })}</Text>
-        <Text style={s.meta}>{fmt(t.dataSince, { date: date(new Date(data.meta.dataStartDate)) })}</Text>
+        <Text style={s.meta}>
+          {data.meta.range
+            ? fmt(t.periodRange, { from: monthTitle.split(' – ')[0] ?? data.meta.range.from, to: monthTitle.split(' – ')[1] ?? data.meta.range.to })
+            : fmt(t.dataSince, { date: date(new Date(data.meta.dataStartDate)) })}
+        </Text>
       </View>
     </View>
   );

@@ -9,6 +9,7 @@ import {
   DAYS_IN_MONTH,
   type Journal,
   groupBy,
+  localDateKey,
   median,
   monthKey,
   monthRange,
@@ -27,6 +28,8 @@ export interface CalcInput {
   now: Date;
   settings: Settings;
   approximations?: string[];
+  /** Optional inclusive [from, to] YYYY-MM-DD window for ad-hoc period views & reports. */
+  range?: { from: string; to: string };
 }
 
 export interface CalcOutput {
@@ -41,8 +44,27 @@ export function parseStartDate(s: string) {
 }
 
 export function calculate(input: CalcInput): CalcOutput {
-  const { settings, now, eurRates } = input;
-  const startDate = parseStartDate(settings.general.startDate);
+  const { settings, eurRates, range } = input;
+
+  let startDate: Date;
+  let now: Date;
+  let customSpanDays: number | undefined;
+  let customSpanMonths: number | undefined;
+
+  if (range) {
+    const [fy, fm, fd] = range.from.split('-').map(Number);
+    const [ty, tm, td] = range.to.split('-').map(Number);
+    startDate = new Date(fy, fm - 1, fd, 0, 0, 0, 0);
+    now = range.to === localDateKey(input.now) ? input.now : new Date(ty, tm - 1, td, 23, 59, 59, 999);
+    customSpanDays = Math.max(1, Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86_400_000) + 1);
+    const lastDayOfEndMonth = new Date(ty, tm, 0).getDate();
+    const isWholeMonths = fd === 1 && td === lastDayOfEndMonth;
+    customSpanMonths = isWholeMonths ? monthRange(startDate, now).length : customSpanDays / DAYS_IN_MONTH;
+  } else {
+    startDate = parseStartDate(settings.general.startDate);
+    now = input.now;
+  }
+
   const currentYear = now.getFullYear();
   const currentMonth = now.getMonth() + 1;
   const previousYear = currentYear - 1;
@@ -67,17 +89,19 @@ export function calculate(input: CalcInput): CalcOutput {
   const allMonths = monthRange(startDate, now);
   const currentMonthKey = monthKey(now);
   const prevMonthKey = monthKey(new Date(now.getFullYear(), now.getMonth() - 1, 1));
-  const excludeCurrent = settings.general.excludeCurrentMonthFromAverages && allMonths.length > 1;
+  const excludeCurrent = !range && settings.general.excludeCurrentMonthFromAverages && allMonths.length > 1;
   const avgMonths = excludeCurrent ? allMonths.filter((m) => m !== currentMonthKey) : allMonths;
   const window: AverageWindow = {
     months: avgMonths,
     previousMonths: avgMonths.slice(0, -1),
     currentMonthKey,
     prevMonthKey,
+    ...(customSpanMonths !== undefined ? { spanMonths: customSpanMonths } : {}),
   };
   const avgSet = new Set(avgMonths);
   const inAvg = (j: Journal) => avgSet.has(monthKey(j.date));
   const totalMonths = avgMonths.length;
+  const avgDivisor = customSpanMonths ?? totalMonths;
   const previousTotalMonths = Math.max(1, totalMonths - 1);
   const lastAvgMonth = avgMonths[avgMonths.length - 1];
 
@@ -89,8 +113,8 @@ export function calculate(input: CalcInput): CalcOutput {
   const avgExpenses = excludeCurrent ? sumAmounts(expenses.filter(inAvg)) : totalExpenses;
   const avgIncome = excludeCurrent ? sumAmounts(income.filter(inAvg)) : totalIncome;
 
-  const meanMonthlyExpenses = totalMonths > 0 ? avgExpenses / totalMonths : 0;
-  const meanMonthlyIncome = totalMonths > 0 ? avgIncome / totalMonths : 0;
+  const meanMonthlyExpenses = avgDivisor > 0 ? avgExpenses / avgDivisor : 0;
+  const meanMonthlyIncome = avgDivisor > 0 ? avgIncome / avgDivisor : 0;
   const meanMonthlySurplus = meanMonthlyIncome - meanMonthlyExpenses;
   const savingsRate = totalIncome > 0 ? ((totalIncome - totalExpenses) / totalIncome) * 100 : 0;
 
@@ -144,12 +168,18 @@ export function calculate(input: CalcInput): CalcOutput {
   // 5. Tax
   // -------------------------------------------------------------------------
   const tax = calculateTax(
-    { allJournals, liabilityAccounts: input.liabilityAccounts, currentYear, previousYear },
+    {
+      allJournals,
+      liabilityAccounts: input.liabilityAccounts,
+      currentYear,
+      previousYear,
+      ...(range ? { dateRange: { from: startDate, to: now } } : {}),
+    },
     settings.tax,
   );
 
   const startOfYear = new Date(currentYear, 0, 1);
-  const daysPassed = Math.max(1, Math.ceil((now.getTime() - startOfYear.getTime()) / 86_400_000));
+  const daysPassed = customSpanDays ?? Math.max(1, Math.ceil((now.getTime() - startOfYear.getTime()) / 86_400_000));
   const isLeap = (currentYear % 4 === 0 && currentYear % 100 !== 0) || currentYear % 400 === 0;
   const netAnnualIncome = tax.enabled
     ? ((tax.netTaxableProfit - tax.expectedTaxTotal) / daysPassed) * (isLeap ? 366 : 365)
@@ -198,8 +228,8 @@ export function calculate(input: CalcInput): CalcOutput {
   const avgEndMonth = lastAvgMonth ?? currentMonthKey;
   const [ey, em] = avgEndMonth.split('-').map(Number);
   const avgEnd =
-    avgEndMonth === currentMonthKey ? now : new Date(ey, em, 0, 23, 59, 59, 999); // last day of that month
-  const periods = periodSummaries(income, expenses, periodWindows(now, startDate, totalMonths, avgEnd), vatOf);
+    range ? now : avgEndMonth === currentMonthKey ? now : new Date(ey, em, 0, 23, 59, 59, 999); // last day of that month
+  const periods = periodSummaries(income, expenses, periodWindows(now, startDate, avgDivisor, avgEnd), vatOf);
 
   const payload: StatisticsPayload = {
     schemaVersion: PAYLOAD_SCHEMA_VERSION,
@@ -279,13 +309,14 @@ export function calculate(input: CalcInput): CalcOutput {
     periods,
     meta: {
       lastUpdated: now.toISOString(),
-      dataStartDate: settings.general.startDate,
+      dataStartDate: range ? range.from : settings.general.startDate,
       currentMonth,
       currentYear,
       totalMonths,
       approximations: input.approximations ?? [],
       excludeCurrentMonthFromAverages: excludeCurrent,
       ...(vatOf ? { cashflowVat: settings.tax.cashflowVat.scope as 'company' | 'all' } : {}),
+      ...(range ? { range } : {}),
     },
   };
 

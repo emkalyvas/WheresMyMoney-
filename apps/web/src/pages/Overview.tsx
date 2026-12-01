@@ -31,10 +31,12 @@ function OverviewContent({ data }: { data: StatisticsPayload }) {
   const { t } = useTranslation();
   const f = useFormat();
   const { period, method } = useView();
-  const k = periodKpis(data, period, method);
+  const isCustom = !!data.meta.range;
+  const k = periodKpis(data, isCustom ? 'all' : period, isCustom ? 'mean' : method);
+  const periodLabel = isCustom ? t('period.custom') : t(`period.${k.period}`);
   const last12 = data.monthlyData.slice(-12);
   // Sparklines show complete months only; a partial month would always look like a drop.
-  const complete12 = data.monthlyData.slice(-13, -1);
+  const complete12 = isCustom ? data.monthlyData : data.monthlyData.slice(-13, -1);
 
   return (
     <div className="grid gap-4">
@@ -44,8 +46,8 @@ function OverviewContent({ data }: { data: StatisticsPayload }) {
         <KpiTile
           label={t('overview.kpi.income')}
           value={<Money value={k.income} />}
-          delta={<Delta value={pctChange(k.income, k.previousIncome)} />}
-          sub={t(`period.${k.period}`) + ' · ' + t('overview.kpi.perMonth')}
+          delta={isCustom ? undefined : <Delta value={pctChange(k.income, k.previousIncome)} />}
+          sub={periodLabel + ' · ' + t('overview.kpi.perMonth')}
           spark={complete12.map((m) => m.income)}
           sparkColor="var(--chart-income)"
           history={k.incomeMetric ? { metric: k.incomeMetric, label: t(`metric.${k.incomeMetric}`), format: 'currency' } : undefined}
@@ -53,8 +55,8 @@ function OverviewContent({ data }: { data: StatisticsPayload }) {
         <KpiTile
           label={t('overview.kpi.spending')}
           value={<Money value={k.expenses} />}
-          delta={<Delta value={pctChange(k.expenses, k.previousExpenses)} invert />}
-          sub={t(`period.${k.period}`) + ' · ' + t('overview.kpi.perMonth')}
+          delta={isCustom ? undefined : <Delta value={pctChange(k.expenses, k.previousExpenses)} invert />}
+          sub={periodLabel + ' · ' + t('overview.kpi.perMonth')}
           spark={complete12.map((m) => m.expenses)}
           sparkColor="var(--chart-expense)"
           history={
@@ -117,7 +119,9 @@ function NetWorthHero({ data }: { data: StatisticsPayload }) {
   const today = new Date();
   const yearAgo = new Date(today);
   yearAgo.setFullYear(today.getFullYear() - 1);
-  const history = useHistory('netWorth', isoDate(yearAgo), isoDate(today));
+  const histFrom = data.meta.range?.from ?? isoDate(yearAgo);
+  const histTo = data.meta.range?.to ?? isoDate(today);
+  const history = useHistory('netWorth', histFrom, histTo);
 
   const points = useMemo(
     () => (history.data?.points ?? []).filter((p): p is { date: string; value: number } => p.value != null),

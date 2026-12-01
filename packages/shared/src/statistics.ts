@@ -251,6 +251,8 @@ export interface StatisticsPayload {
     excludeCurrentMonthFromAverages?: boolean;
     /** v2: which transactions the cash-flow VAT amounts cover; absent when disabled */
     cashflowVat?: 'company' | 'all';
+    /** v2: set when this payload was calculated for a custom [from, to] date range */
+    range?: { from: string; to: string };
   };
   /** Added when served from the cache. */
   _cachedAt?: string;

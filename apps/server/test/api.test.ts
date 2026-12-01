@@ -258,6 +258,45 @@ describe('v1 compatibility and security (imported .env)', () => {
 
     const invalid = await app.inject({ method: 'GET', url: '/api/reports/pdf?pages=unknown', headers: auth });
     expect(invalid.statusCode).toBe(400);
+
+    // Period presets & custom range on PDF reports
+    const lastMonth = await app.inject({ method: 'GET', url: '/api/reports/pdf?period=last_month&pages=overview', headers: auth });
+    expect(lastMonth.statusCode).toBe(200);
+    expect(countPages(lastMonth.rawPayload)).toBe(1);
+    expect(String(lastMonth.headers['content-disposition'])).toContain('_to_');
+
+    const pastX = await app.inject({ method: 'GET', url: '/api/reports/pdf?period=past_months&months=5&pages=cashflow,statistics', headers: auth });
+    expect(pastX.statusCode).toBe(200);
+    expect(countPages(pastX.rawPayload)).toBe(2);
+
+    const customPdf = await app.inject({
+      method: 'GET',
+      url: '/api/reports/pdf?period=custom&from=2025-10-12&to=2025-11-25&pages=overview,cashflow',
+      headers: auth,
+    });
+    expect(customPdf.statusCode).toBe(200);
+    expect(countPages(customPdf.rawPayload)).toBe(2);
+    expect(String(customPdf.headers['content-disposition'])).toContain('2025-10-12_to_2025-11-25');
+  });
+
+  it('GET /api/stats supports custom from/to date ranges', async () => {
+    const auth = { authorization: `Bearer ${token}` };
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/stats?from=2025-10-12&to=2025-11-25',
+      headers: auth,
+    });
+    expect(res.statusCode).toBe(200);
+    const d = res.json().data;
+    expect(d.meta.range).toEqual({ from: '2025-10-12', to: '2025-11-25' });
+    expect(d.monthlyData.map((m: { month: string }) => m.month)).toEqual(['2025-10', '2025-11']);
+    expect(d.periods.all.from).toBe('2025-10-12');
+    expect(d.periods.all.to).toBe('2025-11-25');
+    expect(d.periods.all.expenses).toBeGreaterThan(0);
+
+    // Inverted range rejected
+    const bad = await app.inject({ method: 'GET', url: '/api/stats?from=2025-11-25&to=2025-10-12', headers: auth });
+    expect(bad.statusCode).toBe(400);
   });
 
   it('produces data-health checks after a sync', async () => {

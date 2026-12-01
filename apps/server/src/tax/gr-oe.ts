@@ -22,8 +22,11 @@ export function calculateGrOe(ctx: TaxContext, cfg: GrOeSettings): TaxResult {
     return { gross: j.amount, net, vat: j.amount - net };
   };
 
+  const inPeriod = (j: Journal) =>
+    ctx.dateRange ? j.date >= ctx.dateRange.from && j.date <= ctx.dateRange.to : j.date.getFullYear() === currentYear;
+
   const isCompany = (j: Journal, type: string) =>
-    j.date.getFullYear() === currentYear && j.type === type && j.tags.includes(companyTag);
+    inPeriod(j) && j.type === type && j.tags.includes(companyTag);
 
   let companyExpensesNet = 0;
   let companyExpensesGross = 0;
@@ -60,7 +63,7 @@ export function calculateGrOe(ctx: TaxContext, cfg: GrOeSettings): TaxResult {
     const required = cfg.vatPaidTags.map(foldKey);
     vatPaidToGovt = allJournals
       .filter((j) => {
-        if (j.date.getFullYear() !== currentYear || j.type !== 'withdrawal' || j.tags.length === 0) return false;
+        if (!inPeriod(j) || j.type !== 'withdrawal' || j.tags.length === 0) return false;
         const tags = j.tags.map(foldKey);
         return required.every((r) => tags.includes(r));
       })

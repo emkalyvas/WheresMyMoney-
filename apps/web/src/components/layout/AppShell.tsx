@@ -6,6 +6,7 @@ import {
   ArrowLeftRight,
   BarChart3,
   BriefcaseBusiness,
+  CalendarRange,
   Eye,
   EyeOff,
   FileText,
@@ -17,16 +18,18 @@ import {
   Settings,
   TrendingUp,
   UserRound,
+  X,
 } from 'lucide-react';
+import { resolveReportPeriod } from '@wmm/shared';
 import { Button } from '@/components/ui/button';
 import { Dialog, Menu, Tooltip } from '@/components/ui/overlay';
-import { Select } from '@/components/ui/controls';
+import { Field, Input, Select } from '@/components/ui/controls';
 import { api } from '@/lib/api';
 import { usePrivacy } from '@/lib/preferences';
 import { keys, useHealth, useStats } from '@/lib/queries';
 import { useFormat } from '@/lib/format';
 import { useView } from '@/lib/view';
-import { cn } from '@/lib/utils';
+import { cn, isoDate } from '@/lib/utils';
 import { SyncButton } from './SyncButton';
 
 interface NavItem {
@@ -82,11 +85,11 @@ function NavItemLink({ item, onNavigate }: { item: NavItem; onNavigate?: () => v
   );
 }
 
-/** Carry the snapshot date across pages; period/method are page specific but harmless to keep. */
+/** Carry the snapshot date / custom range across pages; period/method are page specific but harmless to keep. */
 function keepViewParams(search: string) {
   const p = new URLSearchParams(search);
   const keep = new URLSearchParams();
-  for (const k of ['at', 'period', 'method']) {
+  for (const k of ['at', 'from', 'to', 'period', 'method']) {
     const v = p.get(k);
     if (v) keep.set(k, v);
   }
@@ -179,14 +182,16 @@ export function AppShell() {
 
 function TopBar() {
   const { t } = useTranslation();
+  const f = useFormat();
   const privacy = usePrivacy();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { at, setAt } = useView();
+  const { at, setAt, customRange, setCustomRange } = useView();
   const stats = useStats(at);
   const years = stats.data?.years ?? [];
   const thisYear = new Date().getFullYear();
   const pastYears = years.filter((y) => y < thisYear).reverse();
+  const [rangeOpen, setRangeOpen] = useState(false);
 
   const logout = async () => {
     await api.post('/api/auth/logout').catch(() => undefined);
@@ -201,6 +206,18 @@ function TopBar() {
         <img src="/icon.svg" alt={t('app.name')} className="size-7" />
       </div>
       <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+        <Button
+          variant={customRange ? 'secondary' : 'ghost'}
+          size="sm"
+          onClick={() => setRangeOpen(true)}
+          className={cn('h-8 gap-1.5 px-2.5 text-xs', customRange ? 'border border-primary/40 bg-accent text-accent-foreground' : 'text-muted-foreground')}
+          aria-label={t('topbar.customPeriod')}
+        >
+          <CalendarRange className="size-3.5" />
+          <span className="hidden sm:inline">
+            {customRange ? `${f.date(customRange.from)} – ${f.date(customRange.to)}` : t('topbar.customPeriod')}
+          </span>
+        </Button>
         {pastYears.length > 0 && (
           <Select
             aria-label={t('topbar.asOf')}
@@ -256,14 +273,113 @@ function TopBar() {
           </Menu.Content>
         </Menu.Root>
       </div>
+      {rangeOpen && (
+        <CustomRangeDialog
+          initial={customRange}
+          onClose={() => setRangeOpen(false)}
+          onApply={(range) => {
+            setCustomRange(range);
+            setRangeOpen(false);
+          }}
+        />
+      )}
     </header>
+  );
+}
+
+function CustomRangeDialog({
+  initial,
+  onClose,
+  onApply,
+}: {
+  initial?: { from: string; to: string };
+  onClose: () => void;
+  onApply: (range: { from: string; to: string } | undefined) => void;
+}) {
+  const { t } = useTranslation();
+  const today = isoDate(new Date());
+  const defaultRange = initial ?? resolveReportPeriod({ kind: 'last_month', months: 1 })!;
+  const [from, setFrom] = useState(defaultRange.from);
+  const [to, setTo] = useState(defaultRange.to);
+  const valid = !!from && !!to && from <= to;
+
+  const presets: { key: string; label: string; range: { from: string; to: string } }[] = [
+    { key: 'last_month', label: t('reports.periods.last_month'), range: resolveReportPeriod({ kind: 'last_month', months: 1 })! },
+    { key: 'month_to_date', label: t('reports.periods.month_to_date'), range: resolveReportPeriod({ kind: 'month_to_date', months: 1 })! },
+    { key: 'past_3m', label: t('topbar.presets.past3m'), range: resolveReportPeriod({ kind: 'past_months', months: 3 })! },
+    { key: 'past_6m', label: t('topbar.presets.past6m'), range: resolveReportPeriod({ kind: 'past_months', months: 6 })! },
+    { key: 'year_to_date', label: t('reports.periods.year_to_date'), range: resolveReportPeriod({ kind: 'year_to_date', months: 1 })! },
+    { key: 'last_year', label: t('reports.periods.last_year'), range: resolveReportPeriod({ kind: 'last_year', months: 1 })! },
+  ];
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={t('topbar.customPeriodTitle')} description={t('topbar.customPeriodHint')}>
+      <div className="grid gap-4">
+        <div className="flex flex-wrap gap-1.5">
+          {presets.map((p) => (
+            <Button
+              key={p.key}
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setFrom(p.range.from);
+                setTo(p.range.to);
+              }}
+            >
+              {p.label}
+            </Button>
+          ))}
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={t('settings.data.from')}>
+            {(id) => <Input id={id} type="date" value={from} max={today} onChange={(e) => setFrom(e.target.value)} />}
+          </Field>
+          <Field label={t('settings.data.to')} error={from && to && from > to ? t('settings.data.invalidRange') : undefined}>
+            {(id) => <Input id={id} type="date" value={to} max={today} onChange={(e) => setTo(e.target.value)} />}
+          </Field>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          {initial ? (
+            <Button variant="ghost" size="sm" onClick={() => onApply(undefined)}>
+              <X className="size-3.5" /> {t('topbar.clearPeriod')}
+            </Button>
+          ) : (
+            <span />
+          )}
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={onClose}>
+              {t('common.cancel')}
+            </Button>
+            <Button disabled={!valid} onClick={() => valid && onApply({ from, to })}>
+              {t('topbar.applyPeriod')}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </Dialog>
   );
 }
 
 function SnapshotBanner() {
   const { t } = useTranslation();
   const f = useFormat();
-  const { at, setAt } = useView();
+  const { at, setAt, customRange, setCustomRange } = useView();
+  if (customRange) {
+    return (
+      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b bg-accent px-4 py-2 text-center text-xs text-accent-foreground">
+        {t('topbar.viewingRange', { from: f.date(customRange.from), to: f.date(customRange.to) })}
+        <button
+          type="button"
+          className="cursor-pointer font-semibold underline underline-offset-2"
+          onClick={() => setCustomRange(undefined)}
+        >
+          {t('topbar.backToLive')}
+        </button>
+      </div>
+    );
+  }
   if (!at) return null;
   return (
     <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b bg-accent px-4 py-2 text-center text-xs text-accent-foreground">

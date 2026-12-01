@@ -45,7 +45,7 @@ function NetWorthContent({ data }: { data: StatisticsPayload }) {
   return (
     <div className="grid gap-4">
       <div className="grid gap-4 lg:grid-cols-3">
-        <NetWorthHistory current={data.assets.netWorthEur} />
+        <NetWorthHistory current={data.assets.netWorthEur} customRange={data.meta.range} />
         <Card>
           <CardHeader title={t('networth.allocation')} />
           <CardContent>
@@ -189,17 +189,19 @@ function AccountsTable({ accounts }: { accounts: AccountStat[] }) {
 
 type Range = '1y' | '3y' | 'all';
 
-function NetWorthHistory({ current }: { current: number }) {
+function NetWorthHistory({ current, customRange }: { current: number; customRange?: { from: string; to: string } }) {
   const { t } = useTranslation();
   const f = useFormat();
   const [range, setRange] = useState<Range>('1y');
   const from = useMemo(() => {
+    if (customRange) return customRange.from;
     if (range === 'all') return '2000-01-01';
     const d = new Date();
     d.setFullYear(d.getFullYear() - (range === '1y' ? 1 : 3));
     return isoDate(d);
-  }, [range]);
-  const q = useHistory('netWorth', from, isoDate(new Date()));
+  }, [range, customRange]);
+  const to = customRange?.to ?? isoDate(new Date());
+  const q = useHistory('netWorth', from, to);
   const points = (q.data?.points ?? []).filter((p) => p.value != null);
 
   return (
@@ -208,16 +210,18 @@ function NetWorthHistory({ current }: { current: number }) {
         title={t('networth.history')}
         description={<Money value={current} className="text-base font-semibold text-foreground" />}
         action={
-          <Segmented<Range>
-            label={t('networth.history')}
-            value={range}
-            onChange={setRange}
-            options={[
-              { value: '1y', label: '1Y' },
-              { value: '3y', label: '3Y' },
-              { value: 'all', label: t('metric.ranges.all') },
-            ]}
-          />
+          !customRange && (
+            <Segmented<Range>
+              label={t('networth.history')}
+              value={range}
+              onChange={setRange}
+              options={[
+                { value: '1y', label: '1Y' },
+                { value: '3y', label: '3Y' },
+                { value: 'all', label: t('metric.ranges.all') },
+              ]}
+            />
+          )
         }
       />
       <CardContent className="pt-3">

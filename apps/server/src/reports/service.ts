@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
 import nodemailer from 'nodemailer';
-import type { ReportPage, ReportRun, ReportsOverview, StatisticsPayload } from '@wmm/shared';
+import { type ReportPage, type ReportPeriod, type ReportRun, type ReportsOverview, type StatisticsPayload, resolveReportPeriod } from '@wmm/shared';
 import { type DB, kvGet, kvSet } from '../db';
 import type { SettingsStore } from '../settings/store';
 import type { SnapshotStore } from '../sync/snapshots';
@@ -27,19 +27,27 @@ export class ReportService {
     return !!r.smtp.host && r.recipients.length > 0;
   }
 
-  async generatePdf(data?: StatisticsPayload, pages?: ReportPage[]): Promise<{ pdf: Buffer; filename: string }> {
-    const payload = data ?? this.snapshots.getCurrent();
-    if (!payload) throw new Error('NO_DATA');
+  async generatePdf(
+    data?: StatisticsPayload,
+    opts?: { pages?: ReportPage[]; period?: ReportPeriod },
+  ): Promise<{ pdf: Buffer; filename: string; range: { from: string; to: string } | null }> {
     const s = this.settings.get();
+    const effectivePeriod = opts?.period ?? s.reports.defaultPeriod;
+    const range = resolveReportPeriod(effectivePeriod);
+    const payload =
+      data ?? (range ? await this.sync.calculateForRange(range.from, range.to) : this.snapshots.getCurrent());
+    if (!payload) throw new Error('NO_DATA');
     const pdf = await renderReportPdf(payload, {
       locale: s.general.locale,
       language: s.appearance.language,
       redactAccountNames: s.reports.redactAccountNames,
-      pages: pages?.length ? pages : s.reports.pages,
+      pages: opts?.pages?.length ? opts.pages : s.reports.pages,
     });
     const d = new Date(payload.meta.lastUpdated);
-    const filename = `WheresMyMoney_Report_${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}.pdf`;
-    return { pdf, filename };
+    const filename = range
+      ? `WheresMyMoney_Report_${range.from}_to_${range.to}.pdf`
+      : `WheresMyMoney_Report_${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}.pdf`;
+    return { pdf, filename, range };
   }
 
   private transport() {
@@ -78,14 +86,20 @@ export class ReportService {
   }
 
   /** Generates the report from fresh data and e-mails it to the configured recipients. */
-  async sendReport(trigger: 'manual' | 'schedule', pages?: ReportPage[]): Promise<void> {
+  async sendReport(trigger: 'manual' | 'schedule', opts?: { pages?: ReportPage[]; period?: ReportPeriod }): Promise<void> {
     const s = this.settings.get();
     const t = strings(s.appearance.language);
     const id = this.startRun(trigger, s.reports.recipients.length);
     try {
       if (this.sync.isConfigured()) await this.sync.start('refresh').done;
-      const { pdf, filename } = await this.generatePdf(undefined, pages);
-      const month = new Date().toLocaleDateString(s.general.locale, { month: 'long', year: 'numeric' });
+      const { pdf, filename, range } = await this.generatePdf(undefined, opts);
+      const fmtIso = (iso: string) => {
+        const [y, m, d] = iso.split('-').map(Number);
+        return new Date(y, m - 1, d).toLocaleDateString(s.general.locale, { year: 'numeric', month: 'short', day: 'numeric' });
+      };
+      const month = range
+        ? `${fmtIso(range.from)} – ${fmtIso(range.to)}`
+        : new Date().toLocaleDateString(s.general.locale, { month: 'long', year: 'numeric' });
       await this.transport().sendMail({
         from: this.from(),
         to: s.reports.recipients.join(', '),

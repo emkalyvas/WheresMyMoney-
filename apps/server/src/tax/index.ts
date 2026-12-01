@@ -9,6 +9,8 @@ export interface TaxContext {
   liabilityAccounts: FireflyAccount[];
   currentYear: number;
   previousYear: number;
+  /** When set, restricts company tax & VAT calculations to this inclusive range instead of `currentYear`. */
+  dateRange?: { from: Date; to: Date };
 }
 
 export const DISABLED_TAX: TaxResult = {

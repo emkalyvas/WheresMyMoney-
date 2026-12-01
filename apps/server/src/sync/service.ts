@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
-import type { HealthReport, KnownAccount, Settings, SyncJob, SyncKind, SyncStatus } from '@wmm/shared';
+import type { HealthReport, KnownAccount, Settings, StatisticsPayload, SyncJob, SyncKind, SyncStatus } from '@wmm/shared';
 import { type DB, kvGet, kvSet } from '../db';
 import { calculate, parseStartDate } from '../calc';
-import { buildIgnoredSet, defaultKind } from '../calc/accounts';
+import { type InputAccount, buildIgnoredSet, defaultKind } from '../calc/accounts';
 import { localDateKey, normalizeTransactions, transactionCurrencies } from '../calc/util';
 import type { SettingsStore } from '../settings/store';
 import { FireflyClient, type FireflyAccount, type FireflyTransactionGroup } from '../sources/firefly';
@@ -21,6 +21,16 @@ const KV_HEALTH = 'health_report';
 const KV_FX = 'fx_last_known';
 const KV_LAST_SUCCESS = 'sync_last_success';
 const KV_IBKR_CACHE = 'ibkr_cache:';
+const KV_DATASET = 'sync_dataset';
+
+interface CachedDataset {
+  fetchedSince: string;
+  transactions: FireflyTransactionGroup[];
+  assets: FireflyAccount[];
+  liabilities: FireflyAccount[];
+  external: BrokerHolding[];
+  eurRates: Record<string, number>;
+}
 
 interface FetchedData {
   transactions: FireflyTransactionGroup[];
@@ -277,6 +287,7 @@ export class SyncService {
     const needsBackfill = !this.hasHistoryBefore(localDateKey(now));
     this.snapshots.saveCurrent(payload);
     this.snapshots.saveDaily(localDateKey(now), payload);
+    this.saveDataset(settings.general.startDate, data, fx.rates);
 
     const known: KnownAccount[] = [
       ...data.assets.map((a) => this.knownFromFirefly(a, 'asset', fx.rates)),
@@ -312,6 +323,64 @@ export class SyncService {
     );
 
     if (needsBackfill) this.pending ??= { kind: 'rebuild-history', overwrite: false };
+  }
+
+  /**
+   * Computes a full `StatisticsPayload` for an arbitrary `[from, to]` date range
+   * using the cached synced dataset (fetching from Firefly only if not cached yet
+   * or if `from` predates the cached start date).
+   */
+  async calculateForRange(from: string, to: string): Promise<StatisticsPayload | null> {
+    const settings = this.settings.get();
+    let dataset = kvGet<CachedDataset>(this.db, KV_DATASET);
+    if (!dataset) {
+      if (!this.isConfigured()) return null;
+      const fetched = await this.fetchAll();
+      const fx = await this.rates(fetched, settings);
+      dataset = this.saveDataset(settings.general.startDate, fetched, fx.rates);
+    }
+
+    let transactions = dataset.transactions;
+    if (from < dataset.fetchedSince && this.isConfigured()) {
+      try {
+        transactions = stripTransactions(await this.firefly().fetchTransactions(from));
+      } catch {
+        /* keep cached transactions if Firefly is temporarily unreachable */
+      }
+    }
+
+    const eurRates = new Map(Object.entries(dataset.eurRates));
+    const now = new Date();
+    const todayKey = localDateKey(now);
+    const snapAtEnd = to < todayKey ? this.snapshots.getAt(to) : null;
+    const assetAccounts: InputAccount[] =
+      snapAtEnd?.assets?.accounts?.length
+        ? snapAtEnd.assets.accounts
+        : [...dataset.assets, ...toAccountStats(dataset.external, eurRates)];
+
+    const { payload } = calculate({
+      transactions,
+      assetAccounts,
+      liabilityAccounts: dataset.liabilities,
+      eurRates,
+      now,
+      settings,
+      range: { from, to },
+    });
+    return payload;
+  }
+
+  private saveDataset(fetchedSince: string, data: FetchedData, rates: Map<string, number>): CachedDataset {
+    const dataset: CachedDataset = {
+      fetchedSince,
+      transactions: stripTransactions(data.transactions),
+      assets: stripAccounts(data.assets),
+      liabilities: stripAccounts(data.liabilities),
+      external: data.external,
+      eurRates: Object.fromEntries(rates),
+    };
+    kvSet(this.db, KV_DATASET, dataset);
+    return dataset;
   }
 
   /**
@@ -442,6 +511,41 @@ export function publicError(err: unknown): string {
   if (err instanceof UpstreamError) return err.message;
   if (err instanceof SyncNotConfiguredError) return 'firefly: not_configured';
   return 'internal_error';
+}
+
+function stripTransactions(groups: FireflyTransactionGroup[]): FireflyTransactionGroup[] {
+  return groups.map((g) => ({
+    id: g.id,
+    attributes: {
+      transactions: (g.attributes?.transactions ?? []).map((j) => ({
+        date: j.date,
+        type: j.type,
+        amount: j.amount,
+        currency_code: j.currency_code,
+        foreign_amount: j.foreign_amount,
+        foreign_currency_code: j.foreign_currency_code,
+        category_name: j.category_name,
+        tags: j.tags,
+        description: j.description,
+        source_name: j.source_name,
+        destination_name: j.destination_name,
+      })),
+    },
+  }));
+}
+
+function stripAccounts(accounts: FireflyAccount[]): FireflyAccount[] {
+  return accounts.map((a) => ({
+    id: a.id,
+    attributes: {
+      name: a.attributes.name,
+      type: a.attributes.type,
+      currency_code: a.attributes.currency_code,
+      current_balance: a.attributes.current_balance,
+      include_net_worth: a.attributes.include_net_worth,
+      notes: a.attributes.notes,
+    },
+  }));
 }
 
 function generateRangeDates(from: string, to: string): string[] {

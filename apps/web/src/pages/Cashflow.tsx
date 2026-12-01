@@ -79,9 +79,10 @@ function CashflowContent({ data }: { data: StatisticsPayload }) {
   const { t } = useTranslation();
   const f = useFormat();
   const { period } = useView();
+  const effectivePeriod: PeriodKey = data.meta.range ? 'all' : period;
   const [kind, setKind] = useState<'expenses' | 'income'>('expenses');
-  const { rows, legacy } = useRows(data, period, kind);
-  const summary = data.periods?.[period];
+  const { rows, legacy } = useRows(data, effectivePeriod, kind);
+  const summary = data.periods?.[effectivePeriod];
   const months = data.monthlyData.slice(-24);
 
   const totals = summary

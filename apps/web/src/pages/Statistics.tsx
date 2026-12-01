@@ -122,7 +122,7 @@ function StatisticsContent({ data, window }: { data: StatisticsPayload; window: 
         <CategoryMoversCard data={data} />
       </div>
 
-      <MetricExplorerCard taxEnabled={data.tax.enabled} />
+      <MetricExplorerCard taxEnabled={data.tax.enabled} customRange={data.meta.range} />
     </div>
   );
 }
@@ -823,7 +823,7 @@ function historyFrom(range: HistoryRange): string {
   return isoDate(d);
 }
 
-function MetricExplorerCard({ taxEnabled }: { taxEnabled: boolean }) {
+function MetricExplorerCard({ taxEnabled, customRange }: { taxEnabled: boolean; customRange?: { from: string; to: string } }) {
   const { t } = useTranslation();
   const f = useFormat();
   const [metric, setMetric] = useState<MetricId>('rolling90DayExpenses');
@@ -834,8 +834,8 @@ function MetricExplorerCard({ taxEnabled }: { taxEnabled: boolean }) {
   const invert = 'invert' in def ? def.invert : false;
   const fmt = useMetricFormatter(def.format);
 
-  const from = useMemo(() => historyFrom(range), [range]);
-  const to = isoDate(new Date());
+  const from = useMemo(() => customRange?.from ?? historyFrom(range), [range, customRange]);
+  const to = customRange?.to ?? isoDate(new Date());
   const q = useHistory(metric, from, to);
 
   const points = useMemo(
@@ -874,12 +874,14 @@ function MetricExplorerCard({ taxEnabled }: { taxEnabled: boolean }) {
                 </option>
               ))}
             </Select>
-            <Segmented<HistoryRange>
-              label={t('metric.history')}
-              value={range}
-              onChange={setRange}
-              options={(['3m', '1y', 'ytd', 'all'] as const).map((r) => ({ value: r, label: t(`metric.ranges.${r}`) }))}
-            />
+            {!customRange && (
+              <Segmented<HistoryRange>
+                label={t('metric.history')}
+                value={range}
+                onChange={setRange}
+                options={(['3m', '1y', 'ytd', 'all'] as const).map((r) => ({ value: r, label: t(`metric.ranges.${r}`) }))}
+              />
+            )}
           </div>
         }
       />

@@ -62,9 +62,23 @@ export function statisticsRoutes(app: FastifyInstance, ctx: AppContext) {
   });
 
   // ---------------------------------------------------------------- v2 -----
-  app.get<{ Querystring: { at?: string } }>('/api/stats', async (req, reply) => {
-    const at = req.query.at ? isoDate.parse(req.query.at) : undefined;
-    const data = at && at < localDateKey(new Date()) ? ctx.snapshots.getAt(at) : ctx.snapshots.getCurrent();
+  app.get<{ Querystring: { at?: string; from?: string; to?: string } }>('/api/stats', async (req, reply) => {
+    const q = z
+      .object({
+        at: isoDate.optional(),
+        from: isoDate.optional(),
+        to: isoDate.optional(),
+      })
+      .parse(req.query);
+    let data;
+    if (q.from || q.to) {
+      if (!q.from || !q.to || q.from > q.to) {
+        return reply.code(400).send({ success: false, error: 'Invalid date range', code: 'INVALID_RANGE' });
+      }
+      data = await ctx.sync.calculateForRange(q.from, q.to);
+    } else {
+      data = q.at && q.at < localDateKey(new Date()) ? ctx.snapshots.getAt(q.at) : ctx.snapshots.getCurrent();
+    }
     return reply.send({
       data,
       years: ctx.snapshots.availableYears(),

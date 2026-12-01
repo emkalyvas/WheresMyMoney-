@@ -134,6 +134,86 @@ export const REPORT_PAGES = ['overview', 'cashflow', 'networth', 'statistics', '
 export const reportPageSchema = z.enum(REPORT_PAGES);
 export type ReportPage = z.infer<typeof reportPageSchema>;
 
+export const REPORT_PERIOD_KINDS = [
+  'all',
+  'last_month',
+  'month_to_date',
+  'last_year',
+  'year_to_date',
+  'past_months',
+  'custom',
+] as const;
+export const reportPeriodKindSchema = z.enum(REPORT_PERIOD_KINDS);
+export type ReportPeriodKind = z.infer<typeof reportPeriodKindSchema>;
+
+export const reportPeriodSchema = z
+  .object({
+    kind: reportPeriodKindSchema.default('all'),
+    /** Number of months when kind === 'past_months' (1..120). */
+    months: z.number().int().min(1).max(120).default(3),
+    /** Inclusive YYYY-MM-DD bounds when kind === 'custom'. */
+    from: isoDate.optional(),
+    to: isoDate.optional(),
+  })
+  .refine((p) => p.kind !== 'custom' || (!!p.from && !!p.to && p.from <= p.to), 'Invalid custom date range');
+export type ReportPeriod = z.infer<typeof reportPeriodSchema>;
+
+function formatLocalIso(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Resolves a report period preset into an inclusive `[from, to]` YYYY-MM-DD date range,
+ * or `null` when `kind === 'all'` (full dataset).
+ */
+export function resolveReportPeriod(
+  period: Pick<ReportPeriod, 'kind' | 'months' | 'from' | 'to'>,
+  now = new Date(),
+): { from: string; to: string } | null {
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const d = now.getDate();
+
+  switch (period.kind) {
+    case 'all':
+      return null;
+    case 'last_month':
+      return {
+        from: formatLocalIso(new Date(y, m - 1, 1)),
+        to: formatLocalIso(new Date(y, m, 0)),
+      };
+    case 'month_to_date':
+      return {
+        from: formatLocalIso(new Date(y, m, 1)),
+        to: formatLocalIso(now),
+      };
+    case 'last_year':
+      return {
+        from: `${y - 1}-01-01`,
+        to: `${y - 1}-12-31`,
+      };
+    case 'year_to_date':
+      return {
+        from: `${y}-01-01`,
+        to: formatLocalIso(now),
+      };
+    case 'past_months': {
+      const n = Math.max(1, Math.min(120, Math.round(period.months ?? 3)));
+      const targetYear = new Date(y, m - n, 1).getFullYear();
+      const targetMonth = new Date(y, m - n, 1).getMonth();
+      const maxDay = new Date(targetYear, targetMonth + 1, 0).getDate();
+      const fromDate = new Date(targetYear, targetMonth, Math.min(d, maxDay));
+      return {
+        from: formatLocalIso(fromDate),
+        to: formatLocalIso(now),
+      };
+    }
+    case 'custom':
+      if (!period.from || !period.to || period.from > period.to) return null;
+      return { from: period.from, to: period.to };
+  }
+}
+
 export const reportsSettingsSchema = z.object({
   scheduleEnabled: z.boolean().default(false),
   dayOfMonth: z.number().int().min(1).max(28).default(1),
@@ -141,6 +221,7 @@ export const reportsSettingsSchema = z.object({
   recipients: z.array(z.email()).max(20).default([]),
   redactAccountNames: z.boolean().default(false),
   pages: z.array(reportPageSchema).min(1).max(REPORT_PAGES.length).default([...REPORT_PAGES]),
+  defaultPeriod: reportPeriodSchema.prefault({}),
   smtp: z
     .object({
       host: z.string().trim().default(''),

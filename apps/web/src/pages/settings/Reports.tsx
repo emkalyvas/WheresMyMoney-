@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Controller } from 'react-hook-form';
 import { type ConnectionTestResult, REPORT_PAGES } from '@wmm/shared';
 import { ReportPagePicker } from '@/components/ReportPagePicker';
+import { ReportPeriodPicker } from '@/components/ReportPeriodPicker';
 import { Button } from '@/components/ui/button';
 import { Field, Input, SwitchRow } from '@/components/ui/controls';
 import { Skeleton } from '@/components/ui/misc';
@@ -78,6 +79,20 @@ export default function ReportsSettings() {
           name="redactAccountNames"
           render={({ field }) => (
             <SwitchRow label={t('settings.reports.redact')} hint={t('settings.reports.redactHint')} checked={!!field.value} onCheckedChange={field.onChange} />
+          )}
+        />
+      </SettingsCard>
+
+      <SettingsCard title={t('settings.reports.periodTitle')} description={t('settings.reports.periodHint')}>
+        <Controller
+          control={control}
+          name="defaultPeriod"
+          render={({ field }) => (
+            <ReportPeriodPicker
+              value={field.value ?? { kind: 'all', months: 3 }}
+              onChange={field.onChange}
+              allowCustom={false}
+            />
           )}
         />
       </SettingsCard>

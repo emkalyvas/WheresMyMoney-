@@ -15,8 +15,8 @@ import { useSyncErrorText } from './layout/syncError';
  */
 export function DataGate({ children }: { children: (data: StatisticsPayload) => ReactNode }) {
   const { t } = useTranslation();
-  const { at } = useView();
-  const q = useStats(at);
+  const { at, from, to } = useView();
+  const q = useStats({ at, from, to });
   const errorText = useSyncErrorText();
 
   if (q.isLoading) return <PageSkeleton />;

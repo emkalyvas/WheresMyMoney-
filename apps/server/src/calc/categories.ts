@@ -9,6 +9,8 @@ export interface AverageWindow {
   previousMonths: string[];
   currentMonthKey: string;
   prevMonthKey: string;
+  /** Optional fractional month divisor for partial-month custom ranges. */
+  spanMonths?: number;
 }
 
 function rankMap(byCategory: Record<string, Journal[]>): Record<string, number> {
@@ -37,8 +39,8 @@ export function categoryStats(journals: Journal[], w: AverageWindow, vatOf: VatF
 
   const avgSet = new Set(w.months);
   const lastAvgMonth = w.months[w.months.length - 1];
-  const nMonths = w.months.length;
-  const nPrevious = Math.max(1, nMonths - 1);
+  const nMonths = w.spanMonths ?? w.months.length;
+  const nPrevious = Math.max(1, w.months.length - 1);
 
   return Object.entries(byCategory)
     .map(([name, txs]) => {

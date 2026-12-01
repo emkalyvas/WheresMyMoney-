@@ -4,6 +4,7 @@ const en = {
   reportTitle: 'Financial report',
   generatedOn: 'Generated on {date}',
   dataSince: 'Data since {date}',
+  periodRange: 'Period: {from} – {to}',
   approximate: 'Some values in this snapshot are estimates (historical exchange rates or holdings were unavailable).',
   sections: {
     overview: 'Overview',

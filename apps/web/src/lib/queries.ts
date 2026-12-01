@@ -20,7 +20,8 @@ import { api } from './api';
 
 export const keys = {
   auth: ['auth'] as const,
-  stats: (at?: string) => ['stats', at ?? 'live'] as const,
+  stats: (at?: string, from?: string, to?: string) =>
+    from && to ? (['stats', 'range', from, to] as const) : (['stats', at ?? 'live'] as const),
   history: (metric: string, from: string, to: string) => ['history', metric, from, to] as const,
   snapshots: (from?: string, to?: string) => ['snapshots', from ?? '', to ?? ''] as const,
   settings: ['settings'] as const,
@@ -55,14 +56,25 @@ export function useSyncStatus() {
   });
 }
 
-/** Statistics for "live" or a past snapshot (`at` = YYYY-MM-DD). Polls quickly while a sync runs. */
-export function useStats(at?: string) {
+/** Statistics for "live", a past snapshot (`at`), or a custom `[from, to]` range. Polls quickly while a sync runs. */
+export function useStats(view?: string | { at?: string; from?: string; to?: string }) {
+  const at = typeof view === 'string' ? view : view?.at;
+  const from = typeof view === 'string' ? undefined : view?.from;
+  const to = typeof view === 'string' ? undefined : view?.to;
+  const isRange = !!from && !!to;
   const sync = useSyncStatus();
   const running = !!sync.data?.current;
+
+  const url = isRange
+    ? `/api/stats?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
+    : at
+      ? `/api/stats?at=${encodeURIComponent(at)}`
+      : '/api/stats';
+
   return useQuery({
-    queryKey: keys.stats(at),
-    queryFn: () => api.get<StatsResponse>(`/api/stats${at ? `?at=${at}` : ''}`),
-    refetchInterval: at ? false : running ? 4_000 : 60_000,
+    queryKey: keys.stats(at, from, to),
+    queryFn: () => api.get<StatsResponse>(url),
+    refetchInterval: at || isRange ? false : running ? 4_000 : 60_000,
     placeholderData: (prev) => prev,
   });
 }
