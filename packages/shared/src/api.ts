@@ -40,7 +40,7 @@ export interface SessionInfo {
 // Sync
 // ---------------------------------------------------------------------------
 
-export type SyncKind = 'refresh' | 'rebuild-history';
+export type SyncKind = 'refresh' | 'rebuild-history' | 'recalculate-range';
 export type SyncState = 'idle' | 'running' | 'succeeded' | 'failed';
 
 export interface SyncJob {
@@ -137,4 +137,11 @@ export interface ApiError {
 export interface HistoryPoint {
   date: string;
   value: number | null;
+}
+
+export interface SnapshotsSummary {
+  total: number;
+  earliest: string | null;
+  latest: string | null;
+  inRange?: number;
 }

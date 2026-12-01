@@ -253,6 +253,64 @@ describe('v1 compatibility and security (imported .env)', () => {
     expect(ids).toContain('advance_tax_account');
   });
 
+  it('summarizes, deletes, and recalculates stored snapshots for a date range', async () => {
+    const auth = { authorization: `Bearer ${token}` };
+
+    // Insert a corrupted mid-month snapshot to verify range recalculation replaces it
+    const badPayload = ctx.snapshots.getCurrent()!;
+    ctx.snapshots.saveDaily('2025-11-15', {
+      ...badPayload,
+      summary: { ...badPayload.summary, rolling90DayExpenses: 999999 },
+    });
+
+    const summary = await app.inject({
+      method: 'GET',
+      url: '/api/snapshots/summary?from=2025-11-01&to=2025-11-30',
+      headers: auth,
+    });
+    expect(summary.statusCode).toBe(200);
+    expect(summary.json().total).toBeGreaterThan(0);
+    expect(summary.json().inRange).toBeGreaterThanOrEqual(2);
+
+    // Recalculate existing snapshots in November 2025
+    const recalc = await app.inject({
+      method: 'POST',
+      url: '/api/sync',
+      headers: auth,
+      payload: { kind: 'recalculate-range', from: '2025-11-01', to: '2025-11-30' },
+    });
+    expect(recalc.statusCode).toBe(202);
+    await ctx.sync.waitIdle();
+
+    const fixed = ctx.snapshots.history('rolling90DayExpenses', '2025-11-15', '2025-11-15');
+    expect(fixed?.[0]?.value).not.toBe(999999);
+    expect(fixed?.[0]?.value).toBeGreaterThan(0);
+
+    // Delete snapshots in November 2025
+    const del = await app.inject({
+      method: 'DELETE',
+      url: '/api/snapshots?from=2025-11-01&to=2025-11-30',
+      headers: auth,
+    });
+    expect(del.statusCode).toBe(200);
+    expect(del.json().deleted).toBeGreaterThanOrEqual(2);
+
+    const afterDel = await app.inject({
+      method: 'GET',
+      url: '/api/snapshots/summary?from=2025-11-01&to=2025-11-30',
+      headers: auth,
+    });
+    expect(afterDel.json().inRange).toBe(0);
+
+    // Reject inverted ranges
+    const badRange = await app.inject({
+      method: 'DELETE',
+      url: '/api/snapshots?from=2025-11-30&to=2025-11-01',
+      headers: auth,
+    });
+    expect(badRange.statusCode).toBe(400);
+  });
+
   it('rate-limits password guessing', async () => {
     let last = 0;
     for (let i = 0; i < 12; i++) {

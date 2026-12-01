@@ -89,13 +89,41 @@ export function statisticsRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.post('/api/sync', async (req, reply) => {
     const body = z
-      .object({ kind: z.enum(['refresh', 'rebuild-history']).default('refresh'), overwrite: z.boolean().default(false) })
+      .object({
+        kind: z.enum(['refresh', 'rebuild-history', 'recalculate-range']).default('refresh'),
+        overwrite: z.boolean().default(false),
+        from: isoDate.optional(),
+        to: isoDate.optional(),
+      })
       .parse(req.body ?? {});
     if (!ctx.sync.isConfigured()) {
       return reply.code(409).send({ success: false, error: 'Firefly III is not configured', code: 'NOT_CONFIGURED' });
     }
-    const { job } = ctx.sync.start(body.kind, { overwrite: body.overwrite });
+    if (body.kind === 'recalculate-range') {
+      if (!body.from || !body.to || body.from > body.to) {
+        return reply.code(400).send({ success: false, error: 'Invalid date range', code: 'INVALID_RANGE' });
+      }
+    }
+    const { job } = ctx.sync.start(body.kind, { overwrite: body.overwrite, from: body.from, to: body.to });
     return reply.code(202).send({ job });
+  });
+
+  // --------------------------------------------------------- snapshots -----
+  app.get<{ Querystring: { from?: string; to?: string } }>('/api/snapshots/summary', async (req, reply) => {
+    const q = z.object({ from: isoDate.optional(), to: isoDate.optional() }).parse(req.query);
+    if (q.from && q.to && q.from > q.to) {
+      return reply.code(400).send({ success: false, error: 'Invalid date range', code: 'INVALID_RANGE' });
+    }
+    return ctx.snapshots.summary(q.from, q.to);
+  });
+
+  app.delete<{ Querystring: { from?: string; to?: string } }>('/api/snapshots', async (req, reply) => {
+    const q = z.object({ from: isoDate, to: isoDate }).parse(req.query);
+    if (q.from > q.to) {
+      return reply.code(400).send({ success: false, error: 'Invalid date range', code: 'INVALID_RANGE' });
+    }
+    const deleted = ctx.snapshots.deleteRange(q.from, q.to);
+    return { deleted };
   });
 
   app.get('/api/health/data', async () => ctx.sync.health());

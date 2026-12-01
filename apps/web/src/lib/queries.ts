@@ -9,8 +9,10 @@ import type {
   Settings,
   SettingsPatch,
   SettingsResponse,
+  SnapshotsSummary,
   StatisticsPayload,
   SyncJob,
+  SyncKind,
   SyncStatus,
   ConnectionTestResult,
 } from '@wmm/shared';
@@ -20,6 +22,7 @@ export const keys = {
   auth: ['auth'] as const,
   stats: (at?: string) => ['stats', at ?? 'live'] as const,
   history: (metric: string, from: string, to: string) => ['history', metric, from, to] as const,
+  snapshots: (from?: string, to?: string) => ['snapshots', from ?? '', to ?? ''] as const,
   settings: ['settings'] as const,
   sync: ['sync'] as const,
   health: ['health'] as const,
@@ -104,9 +107,33 @@ export function useSaveSection<K extends keyof Settings>(section: K) {
 export function useStartSync() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: { kind?: 'refresh' | 'rebuild-history'; overwrite?: boolean } = {}) =>
+    mutationFn: (body: { kind?: SyncKind; overwrite?: boolean; from?: string; to?: string } = {}) =>
       api.post<{ job: SyncJob }>('/api/sync', body),
     onSuccess: () => void qc.invalidateQueries({ queryKey: keys.sync }),
+  });
+}
+
+export function useSnapshotsSummary(from?: string, to?: string) {
+  const validRange = !!from && !!to && from <= to;
+  return useQuery({
+    queryKey: keys.snapshots(validRange ? from : undefined, validRange ? to : undefined),
+    queryFn: () =>
+      api.get<SnapshotsSummary>(
+        validRange
+          ? `/api/snapshots/summary?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
+          : '/api/snapshots/summary',
+      ),
+  });
+}
+
+export function useDeleteSnapshots() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ from, to }: { from: string; to: string }) =>
+      api.delete<{ deleted: number }>(`/api/snapshots?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+    onSuccess: () => {
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'snapshots' || q.queryKey[0] === 'history' || q.queryKey[0] === 'stats' });
+    },
   });
 }
 

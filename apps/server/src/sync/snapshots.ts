@@ -1,4 +1,4 @@
-import { type HistoryPoint, METRICS, type MetricId, parseCategoryMetric, type StatisticsPayload } from '@wmm/shared';
+import { type HistoryPoint, METRICS, type MetricId, type SnapshotsSummary, parseCategoryMetric, type StatisticsPayload } from '@wmm/shared';
 import type { DB } from '../db';
 
 /**
@@ -68,6 +68,37 @@ export class SnapshotStore {
         y: string;
       }[]
     ).map((r) => Number(r.y));
+  }
+
+  /** Sorted snapshot dates (YYYY-MM-DD), optionally bounded by an inclusive range. */
+  listDates(from?: string, to?: string): string[] {
+    if (from && to) {
+      return (
+        this.db
+          .prepare('SELECT date FROM daily_statistics WHERE date >= ? AND date <= ? ORDER BY date ASC')
+          .all(from, to) as { date: string }[]
+      ).map((r) => r.date);
+    }
+    return (this.db.prepare('SELECT date FROM daily_statistics ORDER BY date ASC').all() as { date: string }[]).map((r) => r.date);
+  }
+
+  /** Count and date bounds of stored daily snapshots (plus optional range count). */
+  summary(from?: string, to?: string): SnapshotsSummary {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS total, MIN(date) AS earliest, MAX(date) AS latest FROM daily_statistics')
+      .get() as { total: number; earliest: string | null; latest: string | null };
+    if (from && to) {
+      const range = this.db
+        .prepare('SELECT COUNT(*) AS n FROM daily_statistics WHERE date >= ? AND date <= ?')
+        .get(from, to) as { n: number };
+      return { total: row.total, earliest: row.earliest, latest: row.latest, inRange: range.n };
+    }
+    return { total: row.total, earliest: row.earliest, latest: row.latest };
+  }
+
+  /** Deletes all stored daily snapshots in the inclusive date range [from, to]. */
+  deleteRange(from: string, to: string): number {
+    return this.db.prepare('DELETE FROM daily_statistics WHERE date >= ? AND date <= ?').run(from, to).changes;
   }
 
   /** History for an allow-listed metric id or a `category:<kind>:<name>` metric. */

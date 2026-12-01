@@ -40,7 +40,7 @@ export class SyncNotConfiguredError extends Error {
 export class SyncService {
   private current: SyncJob | null = null;
   private currentPromise: Promise<SyncJob> | null = null;
-  private pending: { kind: SyncKind; overwrite: boolean } | null = null;
+  private pending: { kind: SyncKind; overwrite: boolean; from?: string; to?: string } | null = null;
   private timer: NodeJS.Timeout | null = null;
   private nextRunAt: Date | null = null;
   private debounce: NodeJS.Timeout | null = null;
@@ -128,9 +128,11 @@ export class SyncService {
    * Starts a job, or returns the one already running. A request arriving while a
    * job runs is queued (at most one) so the newest settings are always applied.
    */
-  start(kind: SyncKind, opts: { overwrite?: boolean } = {}): { job: SyncJob; done: Promise<SyncJob> } {
+  start(kind: SyncKind, opts: { overwrite?: boolean; from?: string; to?: string } = {}): { job: SyncJob; done: Promise<SyncJob> } {
     if (this.current && this.currentPromise) {
-      if (this.current.kind !== kind || kind === 'refresh') this.pending = { kind, overwrite: !!opts.overwrite };
+      if (this.current.kind !== kind || kind === 'refresh' || kind === 'recalculate-range') {
+        this.pending = { kind, overwrite: !!opts.overwrite, from: opts.from, to: opts.to };
+      }
       return { job: this.current, done: this.currentPromise.then(() => this.waitIdle()) };
     }
     const job: SyncJob = {
@@ -138,14 +140,19 @@ export class SyncService {
       kind,
       state: 'running',
       startedAt: new Date().toISOString(),
-      progress: kind === 'rebuild-history' ? 0 : undefined,
+      progress: kind === 'rebuild-history' || kind === 'recalculate-range' ? 0 : undefined,
     };
     this.current = job;
     this.db
       .prepare('INSERT INTO sync_runs (id, kind, state, started_at) VALUES (?, ?, ?, ?)')
       .run(job.id, kind, 'running', job.startedAt);
 
-    const run = kind === 'refresh' ? this.refresh() : this.rebuildHistory(job, !!opts.overwrite);
+    const run =
+      kind === 'refresh'
+        ? this.refresh()
+        : kind === 'recalculate-range'
+          ? this.recalculateRange(job, opts.from ?? '', opts.to ?? '')
+          : this.rebuildHistory(job, !!opts.overwrite);
     this.currentPromise = run
       .then(() => {
         job.state = 'succeeded';
@@ -167,7 +174,7 @@ export class SyncService {
         this.currentPromise = null;
         const next = this.pending;
         this.pending = null;
-        if (next) this.start(next.kind, { overwrite: next.overwrite });
+        if (next) this.start(next.kind, { overwrite: next.overwrite, from: next.from, to: next.to });
         return { ...job };
       });
     return { job, done: this.currentPromise };
@@ -350,6 +357,54 @@ export class SyncService {
     }
   }
 
+  /**
+   * Recalculates stored snapshots in `[from, to]` (capped at today). Existing
+   * snapshot dates in the range are refreshed in place; if no snapshots exist
+   * in the range yet, daily snapshots are created for spans up to 45 days and
+   * month-end snapshots for longer spans.
+   */
+  private async recalculateRange(job: SyncJob, from: string, to: string) {
+    const now = new Date();
+    const todayKey = localDateKey(now);
+    const clampedTo = to > todayKey ? todayKey : to;
+    if (!from || !clampedTo || from > clampedTo) {
+      job.progress = 1;
+      return;
+    }
+
+    const existing = this.snapshots.listDates(from, clampedTo);
+    const dates = existing.length > 0 ? existing : generateRangeDates(from, clampedTo);
+    if (dates.length === 0) {
+      job.progress = 1;
+      return;
+    }
+
+    const settings = this.settings.get();
+    const base = await this.fetchAll();
+    const fx = await this.rates(base, settings);
+    const approximations = ['fxAtCurrentRates', ...(base.external.length ? ['externalAssetsAtCurrentValue'] : [])];
+
+    let done = 0;
+    for (const date of dates) {
+      const isToday = date === todayKey;
+      const [y, m, d] = date.split('-').map(Number);
+      const asOf = isToday ? now : new Date(y, m - 1, d, 23, 59, 59, 999);
+      const data = isToday ? base : await this.fetchAll(date, base);
+      const { payload } = calculate({
+        transactions: data.transactions,
+        assetAccounts: [...data.assets, ...toAccountStats(data.external, fx.rates)],
+        liabilityAccounts: data.liabilities,
+        eurRates: fx.rates,
+        now: asOf,
+        settings,
+        approximations: isToday ? [] : approximations,
+      });
+      this.snapshots.saveDaily(date, payload, { overwrite: true });
+      if (isToday) this.snapshots.saveCurrent(payload);
+      job.progress = ++done / dates.length;
+    }
+  }
+
   private hasHistoryBefore(date: string) {
     return !!this.db.prepare('SELECT 1 FROM daily_statistics WHERE date < ? LIMIT 1').get(date);
   }
@@ -387,4 +442,25 @@ export function publicError(err: unknown): string {
   if (err instanceof UpstreamError) return err.message;
   if (err instanceof SyncNotConfiguredError) return 'firefly: not_configured';
   return 'internal_error';
+}
+
+function generateRangeDates(from: string, to: string): string[] {
+  const [fy, fm, fd] = from.split('-').map(Number);
+  const [ty, tm, td] = to.split('-').map(Number);
+  const days = Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86_400_000) + 1;
+  if (days <= 0) return [];
+  if (days <= 45) {
+    const out: string[] = [];
+    for (let i = 0; i < days; i++) {
+      out.push(localDateKey(new Date(fy, fm - 1, fd + i)));
+    }
+    return out;
+  }
+  const out: string[] = [];
+  for (let d = new Date(fy, fm, 0); localDateKey(d) <= to; d = new Date(d.getFullYear(), d.getMonth() + 2, 0)) {
+    const k = localDateKey(d);
+    if (k >= from) out.push(k);
+  }
+  if (out[out.length - 1] !== to) out.push(to);
+  return out;
 }

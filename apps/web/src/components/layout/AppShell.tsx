@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeftRight,
+  BarChart3,
   BriefcaseBusiness,
   Eye,
   EyeOff,
@@ -46,6 +47,7 @@ function useNavItems() {
     { to: '/', label: t('nav.overview'), icon: LayoutDashboard },
     { to: '/cashflow', label: t('nav.cashflow'), icon: ArrowLeftRight },
     { to: '/networth', label: t('nav.networth'), icon: PiggyBank },
+    { to: '/statistics', label: t('nav.statistics'), icon: BarChart3 },
     ...(taxEnabled ? [{ to: '/tax', label: t('nav.tax'), icon: BriefcaseBusiness }] : []),
     { to: '/planning', label: t('nav.planning'), icon: TrendingUp },
     { to: '/reports', label: t('nav.reports'), icon: FileText },

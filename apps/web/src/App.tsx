@@ -15,6 +15,7 @@ import Setup from '@/pages/auth/Setup';
 // Less-visited pages are split into separate chunks.
 const Cashflow = lazy(() => import('@/pages/Cashflow'));
 const NetWorth = lazy(() => import('@/pages/NetWorth'));
+const Statistics = lazy(() => import('@/pages/Statistics'));
 const Tax = lazy(() => import('@/pages/Tax'));
 const Planning = lazy(() => import('@/pages/Planning'));
 const Reports = lazy(() => import('@/pages/Reports'));
@@ -118,6 +119,7 @@ const router = createBrowserRouter([
           { index: true, element: <Overview /> },
           { path: 'cashflow', element: lazyPage(<Cashflow />) },
           { path: 'networth', element: lazyPage(<NetWorth />) },
+          { path: 'statistics', element: lazyPage(<Statistics />) },
           { path: 'tax', element: lazyPage(<Tax />) },
           { path: 'planning', element: lazyPage(<Planning />) },
           { path: 'reports', element: lazyPage(<Reports />) },

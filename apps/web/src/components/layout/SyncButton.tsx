@@ -35,7 +35,9 @@ export function SyncButton() {
   const label = running
     ? running.kind === 'rebuild-history'
       ? t('sync.rebuilding', { percent: Math.round((running.progress ?? 0) * 100) })
-      : t('sync.syncing')
+      : running.kind === 'recalculate-range'
+        ? t('sync.recalculating', { percent: Math.round((running.progress ?? 0) * 100) })
+        : t('sync.syncing')
     : !configured
       ? t('sync.notConfigured')
       : lastSuccessAt
