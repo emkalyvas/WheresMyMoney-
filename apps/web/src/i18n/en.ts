@@ -267,7 +267,7 @@ const en = {
       progress: '{{percent}}% paid',
     },
     yoy: 'Year over year',
-    yoyHint: 'This year is projected from the months so far.',
+    yoyHint: 'This year is projected from the year so far.',
     income: 'Income',
     spending: 'Spending',
     surplus: 'Surplus',

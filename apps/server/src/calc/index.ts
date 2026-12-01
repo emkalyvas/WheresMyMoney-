@@ -124,7 +124,7 @@ export function calculate(input: CalcInput): CalcOutput {
   const rolling180DayIncome = (sumAmounts(income.filter(within(d180))) / 180) * DAYS_IN_MONTH;
 
   // -------------------------------------------------------------------------
-  // 4. This year vs previous year (v1 semantics — part of the public API)
+  // 4. This year vs previous year
   // -------------------------------------------------------------------------
   const ofYear = (xs: Journal[], y: number) => sumAmounts(xs.filter((j) => j.date.getFullYear() === y));
   const thisYearIncome = ofYear(income, currentYear);
@@ -133,8 +133,10 @@ export function calculate(input: CalcInput): CalcOutput {
   const prevYearExpenses = ofYear(expenses, previousYear);
   const thisYearSurplus = thisYearIncome - thisYearExpenses;
   const prevYearSurplus = prevYearIncome - prevYearExpenses;
-  const projectedIncome = (thisYearIncome / currentMonth) * 12;
-  const projectedExpenses = (thisYearExpenses / currentMonth) * 12;
+  const daysInCurrentMonth = new Date(currentYear, currentMonth, 0).getDate();
+  const elapsedMonths = currentMonth - 1 + now.getDate() / daysInCurrentMonth;
+  const projectedIncome = (thisYearIncome / elapsedMonths) * 12;
+  const projectedExpenses = (thisYearExpenses / elapsedMonths) * 12;
   const projectedSurplus = projectedIncome - projectedExpenses;
   const surplusDiff = projectedSurplus - prevYearSurplus;
 
